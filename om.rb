@@ -5,20 +5,20 @@
 class Om < Formula
   desc ""
   homepage ""
-  version "7.22.4"
+  version "7.22.5"
 
   on_macos do
     if Hardware::CPU.intel?
-      url "https://github.com/pivotal-cf/om/releases/download/7.22.4/om-darwin-amd64-7.22.4.tar.gz"
-      sha256 "b5d07b0471ccc0c604f3bb9533122cde189e956990d301ba83693dbd3bb02a93"
+      url "https://github.com/pivotal-cf/om/releases/download/7.22.5/om-darwin-amd64-7.22.5.tar.gz"
+      sha256 "b1a14c616bf6a6f3c784ae2dd086f4cd457e4e0a0b8c89ff93ff56f90648ef3e"
 
       define_method(:install) do
         bin.install "om"
       end
     end
     if Hardware::CPU.arm?
-      url "https://github.com/pivotal-cf/om/releases/download/7.22.4/om-darwin-arm64-7.22.4.tar.gz"
-      sha256 "e6b24ba067d762f31f4a4a5194a0689061d0c2df30b4737f81e665d6f66c839d"
+      url "https://github.com/pivotal-cf/om/releases/download/7.22.5/om-darwin-arm64-7.22.5.tar.gz"
+      sha256 "9b5bb117c79d5db11c8a2b35b83dbd7664eb9bee9c6ee2348bb46cd63cdad0ef"
 
       define_method(:install) do
         bin.install "om"
@@ -28,15 +28,15 @@ class Om < Formula
 
   on_linux do
     if Hardware::CPU.intel? && Hardware::CPU.is_64_bit?
-      url "https://github.com/pivotal-cf/om/releases/download/7.22.4/om-linux-amd64-7.22.4.tar.gz"
-      sha256 "547e4d1dc0fb220937e2e4e3f5fb6a7722ababa5de9f93543b74987c080d5534"
+      url "https://github.com/pivotal-cf/om/releases/download/7.22.5/om-linux-amd64-7.22.5.tar.gz"
+      sha256 "27cafa33860c7d169488a4b49b13d0573a34d786c771248620d748566f7a86ff"
       define_method(:install) do
         bin.install "om"
       end
     end
     if Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
-      url "https://github.com/pivotal-cf/om/releases/download/7.22.4/om-linux-arm64-7.22.4.tar.gz"
-      sha256 "828b04ccc73770ab3abb29c54ac44c545156279c5a3bd6d13e624b48d780889e"
+      url "https://github.com/pivotal-cf/om/releases/download/7.22.5/om-linux-arm64-7.22.5.tar.gz"
+      sha256 "e3106940c6f8ab457f58f1e1d433c07ef154f6e9c540c5773b20cb537c260fb6"
       define_method(:install) do
         bin.install "om"
       end
