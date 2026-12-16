@@ -241,7 +241,17 @@ func (v *VsphereVMManager) configureSecureBootVM(env []string, ipath string) err
 		}
 	}
 
+	// Secure Boot requires virtual hardware version 13 or newer.
 	_, stderr, err := v.runner.ExecuteWithEnvVars(env, []interface{}{
+		"vm.upgrade",
+		"-vm.ipath=" + ipath,
+		"-version=13",
+	})
+	if err != nil {
+		return fmt.Errorf("could not upgrade virtual hardware for EFI Secure Boot: %w: %s", err, stderr)
+	}
+
+	_, stderr, err = v.runner.ExecuteWithEnvVars(env, []interface{}{
 		"device.boot",
 		"-vm.ipath=" + ipath,
 		"-firmware=efi",

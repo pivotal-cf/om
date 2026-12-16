@@ -77,12 +77,13 @@ opsman-configuration:
 				})
 
 				DescribeTable("configures Secure Boot before the first power-on",
-					func(bootError error) {
+					func(failingOperation, failureMessage string, expectedOperations []string) {
 						command, runner := createCommand(configStr+"    secure_boot: true\n", opsmanVersionBelow26)
-						var operations []interface{}
+						var operations []string
 						runner.ExecuteWithEnvVarsCalls(func(_ []string, args []interface{}) (*bytes.Buffer, *bytes.Buffer, error) {
-							operations = append(operations, args[0])
-							switch args[0] {
+							operation := args[0].(string)
+							operations = append(operations, operation)
+							switch operation {
 							case "import.ova":
 								for _, arg := range args {
 									if option, ok := arg.(string); ok && strings.HasPrefix(option, "-options=") {
@@ -91,9 +92,13 @@ opsman-configuration:
 										Expect(string(payload)).To(ContainSubstring(`"PowerOn":false`))
 									}
 								}
+							case "vm.upgrade":
+								Expect(args).To(ContainElements("-vm.ipath=/datacenter/vm/folder/vm_name", "-version=13"))
 							case "device.boot":
 								Expect(args).To(ContainElements("-firmware=efi", "-secure=true"))
-								return &bytes.Buffer{}, &bytes.Buffer{}, bootError
+							}
+							if operation == failingOperation {
+								return &bytes.Buffer{}, bytes.NewBufferString("permission denied"), errors.New("govc failed")
 							}
 							return &bytes.Buffer{}, &bytes.Buffer{}, nil
 						})
@@ -106,20 +111,24 @@ opsman-configuration:
 
 						status, state, err := command.CreateVM()
 
-						Expect(state.ID).NotTo(BeEmpty())
-						if bootError != nil {
+						Expect(state.ID).To(Equal("/datacenter/vm/folder/vm_name"))
+						Expect(operations).To(Equal(expectedOperations))
+						if failingOperation != "" {
 							Expect(status).To(Equal(vmmanagers.Incomplete))
-							Expect(err).To(MatchError(ContainSubstring("could not enable EFI Secure Boot")))
-							Expect(operations).To(Equal([]interface{}{"import.ova", "vm.change", "vm.disk.change", "device.boot"}))
+							Expect(err).To(MatchError(ContainSubstring(failureMessage)))
+							Expect(err).To(MatchError(ContainSubstring("permission denied")))
 							return
 						}
 
 						Expect(err).NotTo(HaveOccurred())
 						Expect(status).To(Equal(vmmanagers.Success))
-						Expect(operations).To(Equal([]interface{}{"import.ova", "vm.change", "vm.disk.change", "device.boot", "vm.power", "wait for IP"}))
 					},
-					Entry("powers on after reconfiguration", nil),
-					Entry("leaves the VM off if reconfiguration fails", errors.New("reconfiguration rejected")),
+					Entry("powers on after hardware upgrade and reconfiguration", "", "",
+						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade", "device.boot", "vm.power", "wait for IP"}),
+					Entry("leaves the VM off if hardware upgrade fails", "vm.upgrade", "could not upgrade virtual hardware",
+						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade"}),
+					Entry("leaves the VM off if reconfiguration fails", "device.boot", "could not enable EFI Secure Boot",
+						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade", "device.boot"}),
 				)
 
 				It("removes the temp options file (which contains the cleartext admin_password) after use", func() {
