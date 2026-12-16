@@ -3,6 +3,7 @@ package vmmanagers_test
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -74,6 +75,70 @@ opsman-configuration:
 					_, _, err := command.CreateVM()
 					Expect(err).ToNot(HaveOccurred())
 				})
+
+				DescribeTable("configures Secure Boot before the first power-on",
+					func(failingOperation, failureMessage string, expectedOperations []string) {
+						command, runner := createCommand(configStr+"    secure_boot: true\n", opsmanVersionBelow26)
+						var operations []string
+						runner.ExecuteWithEnvVarsCalls(func(_ []string, args []interface{}) (*bytes.Buffer, *bytes.Buffer, error) {
+							operation := args[0].(string)
+							operations = append(operations, operation)
+							switch operation {
+							case "import.ova":
+								for _, arg := range args {
+									if option, ok := arg.(string); ok && strings.HasPrefix(option, "-options=") {
+										payload, err := os.ReadFile(strings.TrimPrefix(option, "-options="))
+										Expect(err).NotTo(HaveOccurred())
+										Expect(string(payload)).To(ContainSubstring(`"PowerOn":false`))
+									}
+								}
+							case "vm.upgrade":
+								Expect(args).To(ContainElements("-vm.ipath=/datacenter/vm/folder/vm_name", "-version=13"))
+							case "device.boot":
+								Expect(args).To(ContainElements("-firmware=efi", "-secure=true"))
+							case "vm.power":
+								Expect(args).To(ContainElement("-on=true"))
+							}
+							if operation == failingOperation {
+								return &bytes.Buffer{}, bytes.NewBufferString("permission denied"), errors.New("govc failed")
+							}
+							return &bytes.Buffer{}, &bytes.Buffer{}, nil
+						})
+
+						runner.ExecuteWithEnvVarsCtxCalls(func(_ context.Context, _ []string, args []interface{}) (*bytes.Buffer, *bytes.Buffer, error) {
+							Expect(args).To(ContainElement("-waitip"))
+							operations = append(operations, "wait for IP")
+							if failingOperation == "wait for IP" {
+								return &bytes.Buffer{}, bytes.NewBufferString("permission denied"), errors.New("govc failed")
+							}
+							return &bytes.Buffer{}, &bytes.Buffer{}, nil
+						})
+
+						status, state, err := command.CreateVM()
+
+						Expect(state.ID).To(Equal("/datacenter/vm/folder/vm_name"))
+						Expect(operations).To(Equal(expectedOperations))
+						if failingOperation != "" {
+							Expect(status).To(Equal(vmmanagers.Incomplete))
+							Expect(err).To(MatchError(ContainSubstring(failureMessage)))
+							Expect(err).To(MatchError(ContainSubstring("permission denied")))
+							return
+						}
+
+						Expect(err).NotTo(HaveOccurred())
+						Expect(status).To(Equal(vmmanagers.Success))
+					},
+					Entry("powers on after hardware upgrade and reconfiguration", "", "",
+						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade", "device.boot", "vm.power", "wait for IP"}),
+					Entry("leaves the VM off if hardware upgrade fails", "vm.upgrade", "could not upgrade virtual hardware",
+						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade"}),
+					Entry("leaves the VM off if reconfiguration fails", "device.boot", "could not enable EFI Secure Boot",
+						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade", "device.boot"}),
+					Entry("records incomplete state if power-on fails", "vm.power", "could not power on the Secure Boot VM",
+						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade", "device.boot", "vm.power"}),
+					Entry("records incomplete state if the IP wait fails", "wait for IP", "could not wait for the Secure Boot VM",
+						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade", "device.boot", "vm.power", "wait for IP"}),
+				)
 
 				It("removes the temp options file (which contains the cleartext admin_password) after use", func() {
 					command, runner := createCommand(configStr, opsmanVersionBelow26)

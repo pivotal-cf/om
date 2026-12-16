@@ -51,6 +51,7 @@ type VsphereConfig struct {
 	DiskSize     string `yaml:"disk_size"`
 	Memory       string `yaml:"memory"`
 	CPU          string `yaml:"cpu"`
+	SecureBoot   bool   `yaml:"secure_boot,omitempty"`
 }
 
 type ovaJSONConfig struct {
@@ -200,6 +201,14 @@ func (v *VsphereVMManager) CreateVM() (Status, StateInfo, error) {
 		return Unknown, StateInfo{}, fmt.Errorf("govc error: %s", err)
 	}
 
+	if v.Config.OpsmanConfig.Vsphere.SecureBoot {
+		if err := v.configureSecureBootVM(env, ipath); err != nil {
+			return Incomplete, fullState, err
+		}
+
+		return Success, fullState, nil
+	}
+
 	if v.Config.OpsmanConfig.Vsphere.Memory != DefaultMemory || v.Config.OpsmanConfig.Vsphere.CPU != DefaultCPU {
 		err := v.updateVMProperties(env, ipath)
 		if err != nil {
@@ -215,6 +224,51 @@ func (v *VsphereVMManager) CreateVM() (Status, StateInfo, error) {
 	}
 
 	return Success, fullState, nil
+}
+
+func (v *VsphereVMManager) configureSecureBootVM(env []string, ipath string) error {
+	config := v.Config.OpsmanConfig.Vsphere
+	if config.Memory != DefaultMemory || config.CPU != DefaultCPU {
+		if err := v.setVMProperties(env, ipath); err != nil {
+			return fmt.Errorf("could not reassign memory and CPU: %w", err)
+		}
+	}
+
+	if config.DiskSize != DefaultDiskSize {
+		if err := v.setVMDiskProperties(env, ipath); err != nil {
+			return fmt.Errorf("could not reassign disk size: %w", err)
+		}
+	}
+
+	// Secure Boot requires virtual hardware version 13 or newer.
+	_, stderr, err := v.runner.ExecuteWithEnvVars(env, []interface{}{
+		"vm.upgrade",
+		"-vm.ipath=" + ipath,
+		"-version=13",
+	})
+	if err != nil {
+		return fmt.Errorf("could not upgrade virtual hardware for EFI Secure Boot: %w: %s", err, stderr)
+	}
+
+	_, stderr, err = v.runner.ExecuteWithEnvVars(env, []interface{}{
+		"device.boot",
+		"-vm.ipath=" + ipath,
+		"-firmware=efi",
+		"-secure=true",
+	})
+	if err != nil {
+		return fmt.Errorf("could not enable EFI Secure Boot: %w: %s", err, stderr)
+	}
+
+	if stderr, err := v.powerOnVM(env, ipath); err != nil {
+		return fmt.Errorf("could not power on the Secure Boot VM: %w: %s", err, stderr)
+	}
+
+	if stderr, err := v.waitForVMIP(env, ipath); err != nil {
+		return fmt.Errorf("could not wait for the Secure Boot VM to acquire an IP address: %w: %s", err, stderr)
+	}
+
+	return nil
 }
 
 func (v *VsphereVMManager) createOptionsFile() (optionsFileName string, err error) {
@@ -260,7 +314,7 @@ func (v *VsphereVMManager) createOptionsFile() (optionsFileName string, err erro
 			Network: v.Config.OpsmanConfig.Vsphere.Network,
 		}},
 		Annotation:   "Ops Manager for Pivotal Cloud Foundry\ninstalls and manages PCF products and services.",
-		PowerOn:      true,
+		PowerOn:      !v.Config.OpsmanConfig.Vsphere.SecureBoot,
 		InjectOvfEnv: false,
 		WaitForIP:    false,
 		Name:         v.Config.OpsmanConfig.Vsphere.VMName,
@@ -362,10 +416,18 @@ func (v *VsphereVMManager) createVM(env []string, optionFilename string, ipath s
 		return errBufWriter, checkFormatedError("govc error: %s", err)
 	}
 
+	if v.Config.OpsmanConfig.Vsphere.SecureBoot {
+		return errBufWriter, nil
+	}
+
+	return v.waitForVMIP(env, ipath)
+}
+
+func (v *VsphereVMManager) waitForVMIP(env []string, ipath string) (*bytes.Buffer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second) // 80 seconds is adequate time for OM to get IP; typically it's 43 seconds
 	defer cancel()
 	// Wait 80 seconds for VM to boot and acquire its IP
-	_, errBufWriter, err = v.runner.ExecuteWithEnvVarsCtx(ctx, env, []interface{}{
+	_, errBufWriter, err := v.runner.ExecuteWithEnvVarsCtx(ctx, env, []interface{}{
 		"vm.info",
 		fmt.Sprintf(`-vm.ipath=%s`, ipath),
 		"-waitip",
@@ -456,7 +518,7 @@ func (v *VsphereVMManager) updateVMProperties(env []string, ipath string) error 
 		return errors.New("govc error: could not reassign memory and CPU")
 	}
 
-	err = v.powerOnVM(env, ipath)
+	_, err = v.powerOnVM(env, ipath)
 	if err != nil {
 		return errors.New("govc error: could not turn on VM")
 	}
@@ -476,7 +538,7 @@ func (v *VsphereVMManager) updateVMDiskProperties(env []string, ipath string) er
 		return fmt.Errorf("govc error: could not reassign disk size")
 	}
 
-	err = v.powerOnVM(env, ipath)
+	_, err = v.powerOnVM(env, ipath)
 	if err != nil {
 		return fmt.Errorf("govc error: could not turn on VM")
 	}
@@ -521,13 +583,13 @@ func (v *VsphereVMManager) setVMDiskProperties(env []string, ipath string) error
 	return err
 }
 
-func (v *VsphereVMManager) powerOnVM(env []string, vmID string) error {
-	_, _, err := v.runner.ExecuteWithEnvVars(env, []interface{}{
+func (v *VsphereVMManager) powerOnVM(env []string, vmID string) (*bytes.Buffer, error) {
+	_, stderr, err := v.runner.ExecuteWithEnvVars(env, []interface{}{
 		"vm.power",
 		"-on=true",
 		fmt.Sprintf(`-vm.ipath=%s`, vmID),
 	})
-	return err
+	return stderr, err
 }
 
 func (v *VsphereVMManager) deleteVM(env []string, vmID string) error {
