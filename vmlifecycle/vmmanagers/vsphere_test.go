@@ -75,6 +75,46 @@ opsman-configuration:
 					Expect(err).ToNot(HaveOccurred())
 				})
 
+				DescribeTable("configures Secure Boot before the first power-on",
+					func(bootError error) {
+						command, runner := createCommand(configStr+"    secure_boot: true\n", opsmanVersionBelow26)
+						var operations []interface{}
+						runner.ExecuteWithEnvVarsCalls(func(_ []string, args []interface{}) (*bytes.Buffer, *bytes.Buffer, error) {
+							operations = append(operations, args[0])
+							switch args[0] {
+							case "import.ova":
+								for _, arg := range args {
+									if option, ok := arg.(string); ok && strings.HasPrefix(option, "-options=") {
+										payload, err := os.ReadFile(strings.TrimPrefix(option, "-options="))
+										Expect(err).NotTo(HaveOccurred())
+										Expect(string(payload)).To(ContainSubstring(`"PowerOn":false`))
+									}
+								}
+							case "device.boot":
+								Expect(args).To(ContainElements("-firmware=efi", "-secure=true"))
+								return &bytes.Buffer{}, &bytes.Buffer{}, bootError
+							}
+							return &bytes.Buffer{}, &bytes.Buffer{}, nil
+						})
+
+						status, state, err := command.CreateVM()
+
+						Expect(state.ID).NotTo(BeEmpty())
+						if bootError != nil {
+							Expect(status).To(Equal(vmmanagers.Incomplete))
+							Expect(err).To(MatchError(ContainSubstring("could not enable EFI Secure Boot")))
+							Expect(operations).To(Equal([]interface{}{"import.ova", "vm.change", "vm.disk.change", "device.boot"}))
+							return
+						}
+
+						Expect(err).NotTo(HaveOccurred())
+						Expect(status).To(Equal(vmmanagers.Success))
+						Expect(operations).To(Equal([]interface{}{"import.ova", "vm.change", "vm.disk.change", "device.boot", "vm.power"}))
+					},
+					Entry("powers on after reconfiguration", nil),
+					Entry("leaves the VM off if reconfiguration fails", errors.New("reconfiguration rejected")),
+				)
+
 				It("removes the temp options file (which contains the cleartext admin_password) after use", func() {
 					command, runner := createCommand(configStr, opsmanVersionBelow26)
 					_, _, err := command.CreateVM()

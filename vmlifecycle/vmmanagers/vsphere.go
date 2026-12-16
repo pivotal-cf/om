@@ -51,6 +51,7 @@ type VsphereConfig struct {
 	DiskSize     string `yaml:"disk_size"`
 	Memory       string `yaml:"memory"`
 	CPU          string `yaml:"cpu"`
+	SecureBoot   bool   `yaml:"secure_boot,omitempty"`
 }
 
 type ovaJSONConfig struct {
@@ -200,6 +201,14 @@ func (v *VsphereVMManager) CreateVM() (Status, StateInfo, error) {
 		return Unknown, StateInfo{}, fmt.Errorf("govc error: %s", err)
 	}
 
+	if v.Config.OpsmanConfig.Vsphere.SecureBoot {
+		if err := v.configureSecureBootVM(env, ipath); err != nil {
+			return Incomplete, fullState, err
+		}
+
+		return Success, fullState, nil
+	}
+
 	if v.Config.OpsmanConfig.Vsphere.Memory != DefaultMemory || v.Config.OpsmanConfig.Vsphere.CPU != DefaultCPU {
 		err := v.updateVMProperties(env, ipath)
 		if err != nil {
@@ -215,6 +224,38 @@ func (v *VsphereVMManager) CreateVM() (Status, StateInfo, error) {
 	}
 
 	return Success, fullState, nil
+}
+
+// configureSecureBootVM runs while the imported VM is still powered off.
+func (v *VsphereVMManager) configureSecureBootVM(env []string, ipath string) error {
+	config := v.Config.OpsmanConfig.Vsphere
+	if config.Memory != DefaultMemory || config.CPU != DefaultCPU {
+		if err := v.setVMProperties(env, ipath); err != nil {
+			return fmt.Errorf("could not reassign memory and CPU: %w", err)
+		}
+	}
+
+	if config.DiskSize != DefaultDiskSize {
+		if err := v.setVMDiskProperties(env, ipath); err != nil {
+			return fmt.Errorf("could not reassign disk size: %w", err)
+		}
+	}
+
+	_, stderr, err := v.runner.ExecuteWithEnvVars(env, []interface{}{
+		"device.boot",
+		"-vm.ipath=" + ipath,
+		"-firmware=efi",
+		"-secure=true",
+	})
+	if err != nil {
+		return fmt.Errorf("could not enable EFI Secure Boot: %w: %s", err, stderr)
+	}
+
+	if err := v.powerOnVM(env, ipath); err != nil {
+		return fmt.Errorf("could not power on the Secure Boot VM: %w", err)
+	}
+
+	return nil
 }
 
 func (v *VsphereVMManager) createOptionsFile() (optionsFileName string, err error) {
@@ -260,7 +301,7 @@ func (v *VsphereVMManager) createOptionsFile() (optionsFileName string, err erro
 			Network: v.Config.OpsmanConfig.Vsphere.Network,
 		}},
 		Annotation:   "Ops Manager for Pivotal Cloud Foundry\ninstalls and manages PCF products and services.",
-		PowerOn:      true,
+		PowerOn:      !v.Config.OpsmanConfig.Vsphere.SecureBoot,
 		InjectOvfEnv: false,
 		WaitForIP:    false,
 		Name:         v.Config.OpsmanConfig.Vsphere.VMName,
