@@ -226,7 +226,6 @@ func (v *VsphereVMManager) CreateVM() (Status, StateInfo, error) {
 	return Success, fullState, nil
 }
 
-// configureSecureBootVM runs while the imported VM is still powered off.
 func (v *VsphereVMManager) configureSecureBootVM(env []string, ipath string) error {
 	config := v.Config.OpsmanConfig.Vsphere
 	if config.Memory != DefaultMemory || config.CPU != DefaultCPU {
@@ -261,12 +260,15 @@ func (v *VsphereVMManager) configureSecureBootVM(env []string, ipath string) err
 		return fmt.Errorf("could not enable EFI Secure Boot: %w: %s", err, stderr)
 	}
 
-	if err := v.powerOnVM(env, ipath); err != nil {
-		return fmt.Errorf("could not power on the Secure Boot VM: %w", err)
+	if stderr, err := v.powerOnVM(env, ipath); err != nil {
+		return fmt.Errorf("could not power on the Secure Boot VM: %w: %s", err, stderr)
 	}
 
-	_, err = v.waitForVMIP(env, ipath)
-	return err
+	if stderr, err := v.waitForVMIP(env, ipath); err != nil {
+		return fmt.Errorf("could not wait for the Secure Boot VM to acquire an IP address: %w: %s", err, stderr)
+	}
+
+	return nil
 }
 
 func (v *VsphereVMManager) createOptionsFile() (optionsFileName string, err error) {
@@ -516,7 +518,7 @@ func (v *VsphereVMManager) updateVMProperties(env []string, ipath string) error 
 		return errors.New("govc error: could not reassign memory and CPU")
 	}
 
-	err = v.powerOnVM(env, ipath)
+	_, err = v.powerOnVM(env, ipath)
 	if err != nil {
 		return errors.New("govc error: could not turn on VM")
 	}
@@ -536,7 +538,7 @@ func (v *VsphereVMManager) updateVMDiskProperties(env []string, ipath string) er
 		return fmt.Errorf("govc error: could not reassign disk size")
 	}
 
-	err = v.powerOnVM(env, ipath)
+	_, err = v.powerOnVM(env, ipath)
 	if err != nil {
 		return fmt.Errorf("govc error: could not turn on VM")
 	}
@@ -581,13 +583,13 @@ func (v *VsphereVMManager) setVMDiskProperties(env []string, ipath string) error
 	return err
 }
 
-func (v *VsphereVMManager) powerOnVM(env []string, vmID string) error {
-	_, _, err := v.runner.ExecuteWithEnvVars(env, []interface{}{
+func (v *VsphereVMManager) powerOnVM(env []string, vmID string) (*bytes.Buffer, error) {
+	_, stderr, err := v.runner.ExecuteWithEnvVars(env, []interface{}{
 		"vm.power",
 		"-on=true",
 		fmt.Sprintf(`-vm.ipath=%s`, vmID),
 	})
-	return err
+	return stderr, err
 }
 
 func (v *VsphereVMManager) deleteVM(env []string, vmID string) error {

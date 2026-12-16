@@ -96,6 +96,8 @@ opsman-configuration:
 								Expect(args).To(ContainElements("-vm.ipath=/datacenter/vm/folder/vm_name", "-version=13"))
 							case "device.boot":
 								Expect(args).To(ContainElements("-firmware=efi", "-secure=true"))
+							case "vm.power":
+								Expect(args).To(ContainElement("-on=true"))
 							}
 							if operation == failingOperation {
 								return &bytes.Buffer{}, bytes.NewBufferString("permission denied"), errors.New("govc failed")
@@ -106,6 +108,9 @@ opsman-configuration:
 						runner.ExecuteWithEnvVarsCtxCalls(func(_ context.Context, _ []string, args []interface{}) (*bytes.Buffer, *bytes.Buffer, error) {
 							Expect(args).To(ContainElement("-waitip"))
 							operations = append(operations, "wait for IP")
+							if failingOperation == "wait for IP" {
+								return &bytes.Buffer{}, bytes.NewBufferString("permission denied"), errors.New("govc failed")
+							}
 							return &bytes.Buffer{}, &bytes.Buffer{}, nil
 						})
 
@@ -129,6 +134,10 @@ opsman-configuration:
 						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade"}),
 					Entry("leaves the VM off if reconfiguration fails", "device.boot", "could not enable EFI Secure Boot",
 						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade", "device.boot"}),
+					Entry("records incomplete state if power-on fails", "vm.power", "could not power on the Secure Boot VM",
+						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade", "device.boot", "vm.power"}),
+					Entry("records incomplete state if the IP wait fails", "wait for IP", "could not wait for the Secure Boot VM",
+						[]string{"import.ova", "vm.change", "vm.disk.change", "vm.upgrade", "device.boot", "vm.power", "wait for IP"}),
 				)
 
 				It("removes the temp options file (which contains the cleartext admin_password) after use", func() {
