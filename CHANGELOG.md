@@ -73,6 +73,8 @@ can be found in [Pivotal Documentation](https://docs.pivotal.io/platform-automat
   blocked `apply-changes` has a known bypass, the error message now also suggests the matching flag(s), based on
   the `available_overrides` field Ops Manager returns.
 
+- Add `opsman-configuration.vsphere.secure_boot: true` to enable EFI Secure Boot before the first power-on of a newly imported Ops Manager appliance.
+
 ### Bug fixes
 
 - `import-installation` and `vm-lifecycle upgrade-opsman` now recognize Ops Manager 11+ installation exports, which
