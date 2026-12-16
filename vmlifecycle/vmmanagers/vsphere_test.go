@@ -3,6 +3,7 @@ package vmmanagers_test
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -97,6 +98,12 @@ opsman-configuration:
 							return &bytes.Buffer{}, &bytes.Buffer{}, nil
 						})
 
+						runner.ExecuteWithEnvVarsCtxCalls(func(_ context.Context, _ []string, args []interface{}) (*bytes.Buffer, *bytes.Buffer, error) {
+							Expect(args).To(ContainElement("-waitip"))
+							operations = append(operations, "wait for IP")
+							return &bytes.Buffer{}, &bytes.Buffer{}, nil
+						})
+
 						status, state, err := command.CreateVM()
 
 						Expect(state.ID).NotTo(BeEmpty())
@@ -109,7 +116,7 @@ opsman-configuration:
 
 						Expect(err).NotTo(HaveOccurred())
 						Expect(status).To(Equal(vmmanagers.Success))
-						Expect(operations).To(Equal([]interface{}{"import.ova", "vm.change", "vm.disk.change", "device.boot", "vm.power"}))
+						Expect(operations).To(Equal([]interface{}{"import.ova", "vm.change", "vm.disk.change", "device.boot", "vm.power", "wait for IP"}))
 					},
 					Entry("powers on after reconfiguration", nil),
 					Entry("leaves the VM off if reconfiguration fails", errors.New("reconfiguration rejected")),

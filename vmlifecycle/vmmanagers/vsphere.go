@@ -255,7 +255,8 @@ func (v *VsphereVMManager) configureSecureBootVM(env []string, ipath string) err
 		return fmt.Errorf("could not power on the Secure Boot VM: %w", err)
 	}
 
-	return nil
+	_, err = v.waitForVMIP(env, ipath)
+	return err
 }
 
 func (v *VsphereVMManager) createOptionsFile() (optionsFileName string, err error) {
@@ -403,10 +404,18 @@ func (v *VsphereVMManager) createVM(env []string, optionFilename string, ipath s
 		return errBufWriter, checkFormatedError("govc error: %s", err)
 	}
 
+	if v.Config.OpsmanConfig.Vsphere.SecureBoot {
+		return errBufWriter, nil
+	}
+
+	return v.waitForVMIP(env, ipath)
+}
+
+func (v *VsphereVMManager) waitForVMIP(env []string, ipath string) (*bytes.Buffer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second) // 80 seconds is adequate time for OM to get IP; typically it's 43 seconds
 	defer cancel()
 	// Wait 80 seconds for VM to boot and acquire its IP
-	_, errBufWriter, err = v.runner.ExecuteWithEnvVarsCtx(ctx, env, []interface{}{
+	_, errBufWriter, err := v.runner.ExecuteWithEnvVarsCtx(ctx, env, []interface{}{
 		"vm.info",
 		fmt.Sprintf(`-vm.ipath=%s`, ipath),
 		"-waitip",
